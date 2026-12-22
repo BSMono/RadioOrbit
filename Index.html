@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dialround: radio from anywhere</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap">
+<style>
+  :root { --ink:#e8f6ff; --dim:#7f9db8; --line:rgba(110,200,255,.28); --glass:rgba(4,14,28,.82); --cyan:#5fd4ff; --amber:#ffc233; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#020611; color:var(--ink); font:13px Sora, system-ui, sans-serif; }
+  #map { position:fixed; inset:0; background:radial-gradient(#0c1a3d,#020611 70%); }
+  aside, footer, #read { position:fixed; z-index:2; background:var(--glass); border:1px solid var(--line); border-radius:6px; backdrop-filter:blur(10px); }
+  aside::before, footer::before { content:""; position:absolute; left:-1px; top:-1px; width:18px; height:18px; border-left:2px solid var(--cyan); border-top:2px solid var(--cyan); pointer-events:none; }
+  aside { left:12px; top:12px; bottom:112px; width:310px; display:flex; flex-direction:column; gap:9px; padding:14px; }
+  h1 { margin:0; font-size:20px; font-weight:800; }
+  h1 small { float:right; font-size:11px; font-weight:400; color:var(--dim); line-height:28px; }
+  button, input, select { font:inherit; color:inherit; background:rgba(30,70,110,.35); border:1px solid var(--line); border-radius:4px; padding:7px 10px; }
+  button, select { cursor:pointer; }
+  select option { background:#06101f; }
+  button:hover { border-color:var(--cyan); }
+  :focus-visible { outline:2px solid var(--amber); outline-offset:1px; }
+  button:disabled { opacity:.4; cursor:default; }
+  button[aria-pressed="true"] { background:var(--amber); border-color:var(--amber); color:#111; }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; }
+  .chips button { font-size:11px; padding:4px 8px; }
+  ul { list-style:none; margin:0; padding:0; overflow:auto; flex:1; }
+  li { display:flex; gap:4px; border-bottom:1px solid var(--line); }
+  li button { background:none; border-color:transparent; }
+  li button:first-child { flex:1; text-align:left; min-width:0; }
+  li small { display:block; color:var(--dim); font-size:11px; }
+  footer { left:12px; right:12px; bottom:12px; min-height:88px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 16px; }
+  #station { flex:1; min-width:180px; }
+  #state { font-size:11px; color:var(--dim); }
+  #state::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:currentColor; margin-right:6px; }
+  body[data-state="live"] #state { color:#4dffa0; }
+  body[data-state="connecting"] #state { color:var(--amber); }
+  body[data-state="error"] #state { color:#ff6b6b; }
+  #now { font-weight:600; font-size:16px; }
+  .vol { display:flex; align-items:center; gap:6px; }
+  #vol { width:180px; accent-color:var(--cyan); padding:0; }
+  #pct { min-width:44px; font-variant-numeric:tabular-nums; }
+  #read { right:12px; top:52px; padding:8px 12px; font-size:11px; color:var(--dim); text-align:right; font-variant-numeric:tabular-nums; }
+  #aim { position:fixed; z-index:1; width:0; height:0; color:var(--cyan); pointer-events:none; }
+  #aim svg { position:absolute; left:-42px; top:-42px; width:84px; height:84px; fill:none; stroke:currentColor; stroke-width:1.5; filter:drop-shadow(0 0 3px #000); }
+  #aim.lock { color:var(--amber); }
+  #tune { position:absolute; top:48px; transform:translateX(-50%); pointer-events:auto; width:max-content; max-width:240px; background:var(--glass); text-align:center; }
+  @media (max-width:700px) { aside { top:auto; right:12px; width:auto; height:32%; bottom:210px; } h1 { font-size:17px; } #vol { width:130px; } #read { top:40px; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="aim">
+  <svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="24"/><path d="M42 2v24M42 58v24M2 42h24M58 42h24"/><circle cx="42" cy="42" r="2"/></svg>
+  <button id="tune" type="button">Tune to nearest</button>
+</div>
+<div id="read"><div id="coord"></div><div id="clock"></div></div>
+<aside>
+  <h1>Dialround <small id="count"></small></h1>
+  <input id="q" type="search" placeholder="Country or station, then Enter" aria-label="Search stations">
+  <div class="chips" id="chips"></div>
+  <ul id="list"></ul>
+</aside>
+<footer>
+  <div id="station"><div id="state">Standby</div><div id="now" role="status">Loading stations…</div></div>
+  <button id="fav" type="button" disabled>☆ Save</button>
+  <button id="play" type="button">Stop</button>
+  <button id="rand" type="button">Surprise me</button>
+  <div class="vol"><button id="down" type="button" aria-label="Volume down 1%">−</button><input id="vol" type="range" min="0" max="2" step="0.01" value="1" aria-label="Volume"><button id="up" type="button" aria-label="Volume up 1%">+</button><b id="pct">100%</b></div>
+  <select id="sleep" aria-label="Sleep timer"><option value="0">Sleep: off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select>
+</footer>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var HOSTS = ["all", "de1", "fi1"], ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  var stations = [], shown = [], picked = null, map = null, ctx = null, gain = null, timer = 0, job = 0;
+  var plain = new Audio(), boosted = new Audio(), audio = plain; boosted.crossOrigin = "anonymous";
+  var favs = [];
+  try { favs = JSON.parse(localStorage.getItem("dialround-favs")) || []; } catch (e) {}
+
+  function api(query, i) {
+    i = i || 0;
+    return fetch("https://" + HOSTS[i] + ".api.radio-browser.info/json/stations/search?hidebroken=true&is_https=true&order=clickcount&reverse=true&" + query)
+      .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .catch(function (e) { if (i + 1 < HOSTS.length) return api(query, i + 1); throw e; });
+  }
+  function hasGeo(s) { return s.geo_lat != null && s.geo_long != null; }
+  function isFav(s) { return favs.some(function (f) { return f.url_resolved === s.url_resolved; }); }
+  function el(tag, text) { var e = document.createElement(tag); e.textContent = text; if (tag === "button") e.type = "button"; return e; }
+
+  function list(items) {
+    shown = items;
+    var ul = $("list"); ul.textContent = "";
+    if (!items.length) { ul.textContent = "Nothing here yet."; return; }
+    items.slice(0, 100).forEach(function (s) {
+      var li = el("li", ""), b = el("button", s.name), star = el("button", isFav(s) ? "★" : "☆");
+      b.appendChild(el("small", s.country));
+      b.onclick = function () { play(s); fly(s); };
+      star.setAttribute("aria-label", "Favorite " + s.name);
+      star.onclick = function () { toggleFav(s); };
+      li.append(b, star); ul.appendChild(li);
+    });
+  }
+  function toggleFav(s) {
+    if (isFav(s)) favs = favs.filter(function (f) { return f.url_resolved !== s.url_resolved; });
+    else favs.unshift({ name: s.name, country: s.country, url_resolved: s.url_resolved, geo_lat: s.geo_lat, geo_long: s.geo_long });
+    try { localStorage.setItem("dialround-favs", JSON.stringify(favs)); } catch (e) {}
+    var onFavs = $("chips").children[1].getAttribute("aria-pressed") === "true";
+    list(onFavs ? favs : shown); syncFav();
+  }
+  function syncFav() {
+    var on = !!picked && isFav(picked);
+    $("fav").disabled = !picked;
+    $("fav").textContent = on ? "★ Saved" : "☆ Save";
+    $("fav").setAttribute("aria-pressed", on);
+  }
+  function state(k) {
+    document.body.dataset.state = k;
+    $("state").textContent = { live: "Live", connecting: "Connecting", error: "No signal", idle: "Standby" }[k];
+  }
+  function search(queries) {
+    var mine = ++job;
+    $("list").textContent = "Searching…";
+    Promise.all(queries.map(function (q) { return api("limit=100&" + q); }))
+      .then(function (r) { if (mine === job) list([].concat.apply([], r)); })
+      .catch(function () { if (mine === job) $("list").textContent = "Search failed. Check your internet."; });
+  }
+
+  ["Popular", "Favorites", "pop", "rock", "jazz", "classical", "news", "hiphop", "lofi", "electronic"].forEach(function (name) {
+    var b = el("button", name);
+    b.setAttribute("aria-pressed", name === "Popular");
+    b.onclick = function () {
+      Array.prototype.forEach.call($("chips").children, function (c) { c.setAttribute("aria-pressed", c === b); });
+      job++;
+      if (name === "Popular") list(stations);
+      else if (name === "Favorites") list(favs);
+      else search(["tag=" + name]);
+    };
+    $("chips").appendChild(b);
+  });
+  $("fav").onclick = function () { if (picked) toggleFav(picked); };
+  $("q").onkeydown = function (e) {
+    var q = encodeURIComponent(this.value.trim());
+    if (e.key === "Enter" && q) search(["country=" + q, "name=" + q]);
+  };
+
+  function level() {
+    var v = +$("vol").value;
+    $("pct").textContent = Math.round(v * 100) + "%";
+    plain.volume = boosted.volume = Math.min(1, v);
+    if (gain) gain.gain.value = Math.max(1, v);
+  }
+  function halt() { [plain, boosted].forEach(function (a) { a.pause(); a.removeAttribute("src"); a.load(); }); state("idle"); }
+  function play(s, noBoost) {
+    picked = s;
+    var boost = !noBoost && +$("vol").value > 1 && window.AudioContext;
+    if (boost && !ctx) {
+      ctx = new AudioContext(); gain = ctx.createGain();
+      var limit = ctx.createDynamicsCompressor();
+      ctx.createMediaElementSource(boosted).connect(gain); gain.connect(limit); limit.connect(ctx.destination);
+    }
+    if (ctx) ctx.resume();
+    halt();
+    audio = boost ? boosted : plain;
+    $("now").textContent = s.name;
+    state("connecting"); syncFav();
+    audio.src = s.url_resolved; level();
+    audio.play().catch(function () {});
+    $("play").textContent = "Stop";
+    dots();
+  }
+  plain.onplaying = boosted.onplaying = function () { state("live"); $("now").textContent = picked.name + ", " + picked.country; };
+  plain.onerror = function () { if (plain.getAttribute("src")) { state("error"); $("now").textContent = "This station is not working. Try another."; } };
+  boosted.onerror = function () { if (boosted.getAttribute("src")) play(picked, true); };
+  $("vol").oninput = level;
+  $("vol").onchange = function () { if (+this.value > 1 && audio === plain && plain.getAttribute("src")) play(picked); };
+  function nudge(d) {
+    $("vol").value = (Math.round(+$("vol").value * 100) + d) / 100;
+    level(); $("vol").onchange.call($("vol"));
+  }
+  $("down").onclick = function () { nudge(-1); };
+  $("up").onclick = function () { nudge(1); };
+  $("play").onclick = function () {
+    if (audio.getAttribute("src")) { halt(); $("now").textContent = "Stopped"; this.textContent = "Play"; }
+    else if (picked) play(picked);
+  };
+  $("rand").onclick = function () {
+    if (!stations.length) return;
+    var s = stations[Math.random() * stations.length | 0]; play(s); fly(s);
+  };
+  $("sleep").onchange = function () {
+    clearTimeout(timer);
+    var sel = this;
+    if (+sel.value) timer = setTimeout(function () { halt(); sel.value = "0"; $("now").textContent = "Sleep timer ended"; $("play").textContent = "Play"; }, sel.value * 60000);
+  };
+
+  function point(s, i) { return { type: "Feature", properties: { i: i }, geometry: { type: "Point", coordinates: [s.geo_long, s.geo_lat] } }; }
+  function dots() {
+    if (!map || !map.getSource("st")) return;
+    map.getSource("st").setData({ type: "FeatureCollection", features: stations.map(point) });
+    map.getSource("pick").setData({ type: "FeatureCollection", features: picked && hasGeo(picked) ? [point(picked, 0)] : [] });
+  }
+  function fly(s) { if (map && hasGeo(s)) map.flyTo({ center: [s.geo_long, s.geo_lat], zoom: Math.max(map.getZoom(), 9), duration: 4500, essential: true }); }
+
+  var target = null, center = null, queued = false;
+  function place() {
+    if (!map) return;
+    var a = document.querySelector("aside").getBoundingClientRect(), f = document.querySelector("footer").getBoundingClientRect();
+    var small = innerWidth <= 700;
+    map.setPadding({ top: 0, right: 0, left: small ? 0 : a.right, bottom: innerHeight - (small ? a.top : f.top) });
+    center = map.project(map.getCenter());
+    $("aim").style.left = center.x + "px"; $("aim").style.top = center.y + "px";
+    aim();
+  }
+  function aim() {
+    queued = false;
+    if (!map || !center) return;
+    var c = map.getCenter(), best = 1e9, p = center;
+    $("coord").textContent = Math.abs(c.lat).toFixed(2) + "° " + (c.lat < 0 ? "S" : "N") + "  " + Math.abs(c.wrap().lng).toFixed(2) + "° " + (c.wrap().lng < 0 ? "W" : "E");
+    target = null;
+    if (map.getLayer("st")) map.queryRenderedFeatures([[p.x - 28, p.y - 28], [p.x + 28, p.y + 28]], { layers: ["st"] }).forEach(function (h) {
+      var s = stations[h.properties.i], q = map.project([s.geo_long, s.geo_lat]), d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d < best) { best = d; target = s; }
+    });
+    $("aim").classList.toggle("lock", !!target);
+    $("tune").textContent = target ? "▶ " + target.name : "Tune to nearest";
+  }
+  function nearest() {
+    var c = map.getCenter(), rad = Math.PI / 180, best = null, score = -2;
+    stations.forEach(function (s) {
+      var d = Math.sin(c.lat * rad) * Math.sin(s.geo_lat * rad) + Math.cos(c.lat * rad) * Math.cos(s.geo_lat * rad) * Math.cos((s.geo_long - c.lng) * rad);
+      if (d > score) { score = d; best = s; }
+    });
+    return best;
+  }
+  function select(s) {
+    if (!s) return;
+    play(s); fly(s); job++;
+    Array.prototype.forEach.call($("chips").children, function (c) { c.setAttribute("aria-pressed", "false"); });
+    list([s].concat(stations.filter(function (o) { return o !== s && Math.abs(o.geo_lat - s.geo_lat) < 1 && Math.abs(o.geo_long - s.geo_long) < 1; })));
+  }
+  $("tune").onclick = function () { if (map) select(target || nearest()); };
+  setInterval(function () { $("clock").textContent = new Date().toISOString().slice(11, 19) + " UTC"; }, 1000);
+
+  if (window.maplibregl) {
+    var empty = { type: "geojson", data: { type: "FeatureCollection", features: [] } };
+    var raster = function (path) { return { type: "raster", tiles: [ESRI + path + "/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 18, attribution: "Imagery © Esri, Maxar, Earthstar Geographics" }; };
+    map = new maplibregl.Map({
+      container: "map", center: [44, 30], zoom: 1.8, maxZoom: 17, attributionControl: false,
+      style: {
+        version: 8, projection: { type: "globe" },
+        sources: { sat: raster("World_Imagery"), names: raster("Reference/World_Boundaries_and_Places"), st: empty, pick: empty },
+        sky: { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] },
+        layers: [
+          { id: "sat", type: "raster", source: "sat" },
+          { id: "names", type: "raster", source: "names" },
+          { id: "st", type: "circle", source: "st", paint: { "circle-color": "#ffc233", "circle-stroke-color": "#000", "circle-stroke-width": 1.5, "circle-radius": ["interpolate", ["linear"], ["zoom"], 0, 3, 4, 4.5, 10, 8] } },
+          { id: "pick", type: "circle", source: "pick", paint: { "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": "#fff", "circle-stroke-width": 3, "circle-radius": 13 } }
+        ]
+      }
+    });
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), "top-right");
+    map.on("load", function () { dots(); place(); });
+    map.on("move", function () { if (!queued) { queued = true; requestAnimationFrame(aim); } });
+    map.on("idle", aim);
+    addEventListener("resize", place);
+    map.on("click", function (e) {
+      var p = e.point;
+      if (center && Math.hypot(p.x - center.x, p.y - center.y) < 36) { select(target || nearest()); return; }
+      var hit = map.queryRenderedFeatures([[p.x - 9, p.y - 9], [p.x + 9, p.y + 9]], { layers: ["st"] })[0];
+      if (hit) select(stations[hit.properties.i]);
+    });
+  } else $("map").textContent = "Can't load the globe. Check your internet and reload.";
+
+  api("has_geo_info=true&limit=8000").then(function (r) {
+    stations = r.filter(hasGeo);
+    if (!picked) $("now").textContent = "Tap a dot, search, or press Surprise me";
+    list(stations); dots(); $("count").textContent = stations.length + " stations";
+  }).catch(function () { $("now").textContent = "Can't load stations. Check your internet and reload."; });
+})();
+</script>
+</body>
+</html>
